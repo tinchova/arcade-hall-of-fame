@@ -274,7 +274,9 @@ if [ "$PASO" -ge 0 ] && [ "$PASO" -le "$PLAZO" ]; then
         exit 0
     fi
     anotar "apagar: confirmado a los ${PASO}s, se apaga la Mac"
-    /usr/bin/osascript -e 'tell application "loginwindow" to «event aevtrsdn»' </dev/null >/dev/null 2>&1 &
+    # Primero el "apagar" de loginwindow (no pide permisos); si falla (a veces
+    # devuelve el error -1708), System Events, que ya tiene permiso en la iMac.
+    ( /usr/bin/osascript -e 'tell application "loginwindow" to «event aevtrsdn»'         || { anotar "apagar: loginwindow falló, se usa System Events"; /usr/bin/osascript -e 'tell application "System Events" to shut down'; }         || anotar "apagar: System Events también falló" ) </dev/null >/dev/null 2>&1 &
     exit 0
 fi
 
