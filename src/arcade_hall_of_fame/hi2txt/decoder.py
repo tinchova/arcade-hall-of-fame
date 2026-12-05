@@ -12,6 +12,49 @@ from .definition import Definition, Elt, Loop, Structure, parse_predefined_chars
 from .formats import Context, Value, is_true, render
 from .output import Result, build_result
 
+# --- Archivos de memoria no volátil de FBNeo ----------------------------------
+#
+# Además del ``.hi`` (regiones de RAM según hiscore.dat), FBNeo guarda en la
+# carpeta de partidas la memoria no volátil de la placa, sin cabecera:
+#
+# * ``<juego>.nv``: la EEPROM serie (93C46 y similares, ``eeprom.cpp``), byte a
+#   byte. Con palabras de 16 bits las guarda en big endian; MAME, en little
+#   endian, y por eso las definiciones de ``eeprom`` de 16 bits llevan
+#   ``byte-swap="2"``, que con el ``.nv`` sobra.
+# * ``<juego>.fs``: todas las áreas NVRAM que declara el driver (``nvram.cpp``
+#   del libretro), una detrás de otra. Cuando el driver tiene una sola área,
+#   coincide con el archivo de MAME (``nvram``, ``saveram``, ``earom``...), con
+#   las palabras de 16 bits en el mismo orden. El tamaño exacto de la
+#   definición evita confundirlo con otra cosa.
+
+FBNEO_EEPROM = ".nv"
+FBNEO_NVRAM = ".fs"
+
+
+def _suffix(file_name: str) -> str:
+    return "." + file_name.rsplit(".", 1)[1].lower() if "." in file_name else ""
+
+
+def structure_accepts(structure: Structure, file_name: str) -> bool:
+    """¿La estructura describe el archivo ``file_name``?"""
+    suffix = _suffix(file_name)
+    if suffix == FBNEO_EEPROM:
+        return structure.file == "eeprom"
+    if suffix == FBNEO_NVRAM:
+        return not structure.matches_file("juego.hi")
+    return structure.matches_file(file_name)
+
+
+def describes_file(definition: Definition, file_name: str) -> bool:
+    return any(structure_accepts(s, file_name) for s in definition.structures)
+
+
+def _byte_swap_for(structure: Structure, file_name: str) -> int | None:
+    if _suffix(file_name) == FBNEO_EEPROM and structure.byte_swap == 2:
+        return None
+    return structure.byte_swap
+
+
 # --- Operaciones sobre bytes, representados como texto hexadecimal -------------
 
 
@@ -210,9 +253,9 @@ def select_structure(definition: Definition, data: bytes, file_name: str,
                      regions: tuple[tuple[int, int, int, int], ...] | None = None) -> int:
     candidates = [
         i for i, s in enumerate(definition.structures)
-        if s.matches_file(file_name) and (not s.sizes or len(data) in s.sizes)
+        if structure_accepts(s, file_name) and (not s.sizes or len(data) in s.sizes)
     ]
-    if not any(s.matches_file(file_name) for s in definition.structures):
+    if not describes_file(definition, file_name):
         files = ", ".join(sorted({s.file for s in definition.structures}))
         raise IncompatibleFile(f"{definition.game}: la definición describe otro archivo ({files}), no {file_name}")
     if regions is not None:
@@ -224,16 +267,17 @@ def select_structure(definition: Definition, data: bytes, file_name: str,
             )
         candidates = with_regions
     if not candidates:
-        sizes = sorted({n for s in definition.structures if s.matches_file(file_name) for n in s.sizes})
+        sizes = sorted({n for s in definition.structures if structure_accepts(s, file_name) for n in s.sizes})
         raise IncompatibleFile(
             f"{definition.game}: {len(data)} bytes no coincide con ningún tamaño admitido {sizes}"
         )
     return candidates[0]
 
 
-def _apply_structure(definition: Definition, structure: Structure, data: bytes) -> _Store:
-    if structure.byte_swap:
-        data = bytes.fromhex(_byte_swap(data.hex().upper(), structure.byte_swap))
+def _apply_structure(definition: Definition, structure: Structure, data: bytes,
+                     byte_swap: int | None = None) -> _Store:
+    if byte_swap:
+        data = bytes.fromhex(_byte_swap(data.hex().upper(), byte_swap))
     store = _Store({}, {})
     engine = definition.engine
     cursor = 0
@@ -329,5 +373,5 @@ def decode(definition: Definition, data: bytes, file_name: str | None = None,
     name = file_name or f"{definition.game}.hi"
     index = select_structure(definition, data, name, regions)
     structure = definition.structures[index]
-    store = _apply_structure(definition, structure, data)
+    store = _apply_structure(definition, structure, data, _byte_swap_for(structure, name))
     return build_result(definition, structure, index, store.values)

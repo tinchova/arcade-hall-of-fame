@@ -4,6 +4,14 @@ Los archivos se abren solo en modo ``rb``. Cada ``.hi`` se lee dos veces y se
 comprueban tamaño y fecha de modificación antes y después, para descartar
 lecturas a medio escribir.
 
+Además del ``.hi``, FBNeo guarda la memoria no volátil de la placa: la EEPROM
+en ``<juego>.nv`` y las áreas NVRAM del driver en ``<juego>.fs`` (ver
+``hi2txt.decoder``). Algunos juegos guardan ahí sus récords. Se usa el ``.hi``
+salvo que la definición de hi2txt-xml no lo describa y sí describa el ``.nv``
+(``eeprom``) o el ``.fs`` (``nvram``, ``saveram``, ``earom``...). Un ``.nv`` o
+``.fs`` que la definición no describe se ignora sin anotarlo: casi siempre
+guarda solo ajustes o contadores.
+
 Si el juego no se puede leer (no hay definición, usa operaciones no soportadas o
 el archivo no coincide con ella), no es un error pasajero: se anota en la base
 como récord sin leer, con el motivo y la fecha de modificación del archivo, y se
@@ -30,6 +38,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from . import __version__
 from .hi2txt import MAX_FILE_SIZE, DefinitionLibrary, decode
+from .hi2txt.decoder import FBNEO_EEPROM, FBNEO_NVRAM, describes_file
 from .hi2txt.defaults import FactoryTables
 from .hi2txt.formats import render, to_number
 from .models import (DefinitionError, FormatError, HighScoreError, IncompatibleFile, MissingDefinition,
@@ -130,6 +139,39 @@ def normalize_rows(result, factory) -> List[Dict]:
     return rows
 
 
+HISCORE_SUFFIX = ".hi"
+SUFFIXES = (HISCORE_SUFFIX, FBNEO_EEPROM, FBNEO_NVRAM)
+
+
+def score_files(folder: Path, library: DefinitionLibrary) -> List[Path]:
+    """Un archivo por juego: el ``.hi``, o el ``.nv``/``.fs`` si la definición describe ese y no el ``.hi``."""
+    by_game: Dict[str, Dict[str, Path]] = {}
+    for path in folder.iterdir():
+        suffix = path.suffix.lower()
+        if suffix in SUFFIXES and path.is_file():
+            by_game.setdefault(path.stem, {})[suffix] = path
+    chosen = []
+    for game in sorted(by_game):
+        files = by_game[game]
+        hi = files.get(HISCORE_SUFFIX)
+        if len(files) == 1 and hi is not None:
+            chosen.append(hi)
+            continue
+        try:
+            definition = library.load(game)
+        except HighScoreError:
+            definition = None  # sin definición (o inutilizable) no se sabe qué guardan el .nv y el .fs
+        if definition is not None and (hi is None or not describes_file(definition, hi.name)):
+            other = next((files[s] for s in (FBNEO_EEPROM, FBNEO_NVRAM)
+                          if s in files and describes_file(definition, files[s].name)), None)
+            if other is not None:
+                chosen.append(other)
+                continue
+        if hi is not None:
+            chosen.append(hi)
+    return chosen
+
+
 def scan(
     folder: Path,
     db: Database,
@@ -152,7 +194,7 @@ def scan(
     report = ScanReport()
     started = now()
     baseline = not db.has_observations()
-    for path in sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == ".hi"):
+    for path in score_files(folder, library):
         report.files += 1
         game = path.stem
         stamp = now()
@@ -167,9 +209,11 @@ def scan(
                 report.unchanged.append(game)
                 continue
             definition = library.load(game)
-            game_regions = (regions or {}).get(game)
-            if regions is not None and game_regions is None:
-                raise NotInHiscoreDat(f"{game}: no figura en hiscore.dat")
+            game_regions = None
+            if path.suffix.lower() == HISCORE_SUFFIX:  # hiscore.dat solo describe el .hi
+                game_regions = (regions or {}).get(game)
+                if regions is not None and game_regions is None:
+                    raise NotInHiscoreDat(f"{game}: no figura en hiscore.dat")
             result = decode(definition, data, file_name=path.name, regions=game_regions)
             rows = normalize_rows(result, factory.rows(game))
             if not rows:

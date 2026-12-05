@@ -52,7 +52,53 @@ De esos 13, 12 se leen ahora. tgm2p no: con las operaciones resueltas se ve que 
 
 El mayor obstáculo son los 172 juegos sin definición, no el intérprete.
 
-Los 149 juegos sin entrada en `hiscore.dat` incluyen muchos de Neo Geo, que guardan sus récords en otro tipo de archivo, o no los guardan. Habría que investigarlos aparte.
+Los 149 juegos sin entrada en `hiscore.dat` incluyen muchos de Neo Geo, que guardan sus récords en otro tipo de archivo, o no los guardan. Ver la sección siguiente.
+
+## Récords en la memoria no volátil (`.nv` y `.fs`)
+
+Investigado el 2026-12-05 sobre el código de FBNeo (`src/burner/nvram.cpp`, `src/burn/devices/eeprom.cpp`, `src/burn/hiscore.cpp` y los drivers) y el core libretro (`src/burner/libretro/libretro.cpp`). Además del `.hi`, FBNeo deja en la misma carpeta (`saves/FinalBurn Neo/fbneo/`) la memoria no volátil de la placa, siempre sin cabecera ni compresión:
+
+| Archivo | Qué es | Formato |
+| --- | --- | --- |
+| `<juego>.nv` | La EEPROM serie (93C46, 93C56...) que emula `eeprom.cpp`. Se escribe al salir del juego aunque el juego no la use (la deja en `FF`). | Volcado tal cual, del tamaño del chip (128 bytes una 93C46). Con palabras de 16 bits, cada palabra va en **big endian**; MAME las guarda en little endian, y por eso las definiciones `eeprom` de 16 bits de hi2txt llevan `byte-swap="2"`, que con el `.nv` sobra. |
+| `<juego>.fs` | Todas las áreas que el driver declara como NVRAM (`ACB_NVRAM`), una detrás de otra. Se escribe al salir del juego. Los cores viejos lo guardaban comprimido con la cabecera `FB1 FS1 `; el actual ya no. | Volcado tal cual. Con una sola área coincide con el archivo de MAME (`nvram`, `saveram`, `earom`...), con las palabras de 16 bits en el mismo orden: el `.fs` de un juego de Neo Geo (64 KB) empieza con el mismo `ABKCPUR MAO K` (el "BACKUP RAM OK" del BIOS con los bytes de a pares invertidos) que el `saveram` de MAME de los casos de prueba de hi2txt-xml. |
+
+### Qué lee el escaneo
+
+El escaneo usa el `.hi` salvo que la definición de hi2txt-xml no lo describa y sí describa el `.nv` (estructura `eeprom`) o el `.fs` (cualquier otra: `nvram`, `saveram`, `eeprom` de un driver que la declara como NVRAM...). El tamaño tiene que coincidir exactamente con el de la definición; si no, el juego queda en `pendientes` con el motivo "el archivo no coincide con la definición". Un `.nv` o `.fs` que ninguna definición describe se ignora sin anotarlo, porque casi siempre guarda solo ajustes y contadores. La herramienta de prueba también los acepta: `python -m arcade_hall_of_fame.hi2txt mslug copia/mslug.fs`.
+
+### Cuántos juegos de la colección
+
+De los 586 juegos, **49** tienen una definición que describe la memoria no volátil y ninguna que sirva para el `.hi` de FBNeo (porque no tienen entrada en `hiscore.dat` o porque su definición describe solo la nvram). Ahora se pueden leer en cuanto aparezca su archivo, si el tamaño coincide:
+
+| Grupo | Juegos | Tamaño |
+| --- | --- | --- |
+| Neo Geo (`saveram`, 64 KB) | 20: alpham2, androdun, blazstar, crswd2bl, eightman, gpilots, kof94, kof95, kof96, kof98, kof99, kof2000, kof2002, mslug, mslug3, mslug4, mslug5, pbobblen, preisle2, turfmast | Coincide: el driver declara solo los 64 KB de la SRAM (en modo MVS; en modo AES no hay `.fs`). `mslug` se probó con el `saveram` de los casos de prueba renombrado a `.fs`. |
+| Williams (`nvram`, 1 KB) | 3: bubbles, robotron, sinistar | Coincide en tamaño (el driver declara 0x400 bytes); falta confirmar el contenido con un archivo real. |
+| CAVE CV1000 (`eeprom`, 512 bytes) | 4: ibara, ibarablk, mmpork, pinkswts | Va en el `.fs`: el driver guarda la EEPROM del RTC9701 como NVRAM, en el mismo orden que MAME. |
+| Psikyo (`eeprom`, 256 bytes, 8 bits) | 1: tgm2p | Va en el `.nv` (93C56 de 8 bits, sin problema de orden). |
+| Otros (`nvram`, `eeprom`, `x2212`, `game`) | 21: cyvern, ddpsdoj, journey, kick, klax, krull, mk, mk2, mwalk, narc, qbert, qix, rampage, shollow, smashtv, spyhunt, starwars, tapper, trackfld, tron, zookeep | Sin confirmar: depende de qué áreas declare cada driver. ddpsdoj describe la memoria flash (`game`), que FBNeo guarda en otro archivo, así que no se va a poder leer. |
+
+Otros 34 juegos tienen definiciones para las dos cosas y entrada en `hiscore.dat`; esos se siguen leyendo desde el `.hi`.
+
+### Los archivos de la iMac (2026-12-05)
+
+Se copiaron a una carpeta fuera del repositorio y se probaron con el intérprete y con un escaneo a una base de prueba: se leen los 6 `.hi` y ninguno de estos:
+
+- **`atetris.fs`** (512 bytes): la NVRAM de la placa (0x2400-0x25FF). hi2txt-xml no tiene ninguna definición de Atari Tetris. En 0x1E0 hay una tabla de 3 puestos de 10 bytes con la puntuación en BCD (10000, 9000 y 8000, con las mismas iniciales codificadas: parece la de fábrica); el resto son contadores y ajustes duplicados. La partida de Nico del 5/12 no pidió iniciales, así que no entró en esa tabla. Queda como posible definición propia a futuro.
+- **`ddonpach.nv`** (128 bytes): la EEPROM 93C46 de DoDonPachi, con los ajustes de la placa (`00 0C FF FB`...). La definición de hi2txt describe solo el `.hi`: el juego no guarda los récords en la EEPROM, sino en RAM.
+- **`dkong.nv`** (128 bytes, todo `FF`): el driver de Donkey Kong inicia la EEPROM de los hacks de Braze (`dkongx` y otros) para todos los sets, y al salir la escribe aunque Donkey Kong no la use. No tiene datos.
+- `outrun.fs` (64 KB), `nbajamte.fs` (16 KB) y `goalx3.fs` (64 KB): NVRAM de ajustes; sin definición que los describa (outrun se lee desde su `.hi`).
+
+### Por qué no hay `atetris.hi`, `dkong.hi` ni `ddonpach.hi`
+
+Los tres tienen entrada en el `hiscore.dat` de FBNeo y sus drivers tienen `BDF_HISCORE_SUPPORTED`; tener NVRAM o EEPROM no desactiva el `.hi`. El `.hi` se escribe al salir (`HiscoreExit`) solo si `HiscoreOkToWrite()` lo permite: si ya había un `.hi`, cuando se confirmó que la tabla se cargó; si es la primera vez, cuando en algún cuadro **todas** las regiones del `hiscore.dat` tuvieron a la vez su byte inicial y final esperados. Si eso no pasa nunca durante la partida, FBNeo no escribe nada y no avisa.
+
+- **dkong** tiene 8 regiones, seis de ellas cifras del "HIGH SCORE 007650" en la memoria de video, que solo coinciden mientras esa cifra está en pantalla. Una sesión corta (el 27/11 se abrieron varios juegos seguidos, pacman a las 12:03 y dkong a las 12:07) alcanza para que no se escriba.
+- **ddonpach** (27/11, 10:51) tiene dos regiones en RAM; la explicación probable es la misma.
+- **atetris** es el caso raro: tiene una sola región (0x99D, 0x6C bytes, 0x30 al principio y 0x52 al final) y hubo una partida completa. El `hiscore.dat` conserva comentada una entrada anterior (`0x979`, 0x90 bytes) que termina en la misma dirección, lo que sugiere que la entrada no coincide con la RAM del set `atetris` en FBNeo. No se pudo comprobar sin ejecutar el emulador con registro de depuración.
+
+Para confirmarlo hay que jugar cada uno un par de minutos, salir con el menú de RetroArch y ver si aparece el `.hi`.
 
 ## Out Run (muestra real, 2026-11-26)
 

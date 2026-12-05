@@ -87,7 +87,7 @@ def make_scanner(args, db: Database):
 
 def cmd_scan(args, db: Database) -> int:
     report = make_scanner(args, db)()
-    print(f"Archivos .hi: {report.files}; nuevos estados: {len(report.new_observations)}; "
+    print(f"Archivos de récords: {report.files}; nuevos estados: {len(report.new_observations)}; "
           f"sin cambios: {len(report.unchanged)}; con error: {len(report.errors)}")
     for game, previous, new, holders in report.records:
         who = ", ".join(holders) or "sin iniciales: ver 'sin-nombre'"

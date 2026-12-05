@@ -188,6 +188,8 @@ Objetivo: Python 3.11 o posterior. El núcleo también funciona con el Python 3.
    PYTHONPATH=src python -m arcade_hall_of_fame.hi2txt galaga ruta/a/una/copia/galaga.hi
    ```
 
+   También acepta el `.nv` (EEPROM) y el `.fs` (NVRAM) que guarda FBNeo, para los juegos cuya definición describe esa memoria; el escaneo los usa cuando la definición no sirve para el `.hi` (ver [COBERTURA_FBNEO.md](docs/COBERTURA_FBNEO.md)).
+
 3. Escanear la carpeta de partidas de FBNeo y consultar (bash; la carpeta de partidas se lee en modo `rb`):
 
    ```sh
